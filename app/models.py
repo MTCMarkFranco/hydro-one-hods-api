@@ -24,3 +24,16 @@ class QueryResponse(BaseModel):
     query: str
     keywords: list[str]
     filter: list[KeyValuePair]
+
+
+class OptimizeHybridQueriesRequest(BaseModel):
+    """Request body for the /OptimizeHybridQueries endpoint."""
+
+    text: str
+
+
+class OptimizeHybridQueriesResponse(BaseModel):
+    """Response body for the /OptimizeHybridQueries endpoint."""
+
+    OptimizedQuery: str
+    keywords: list[str]
