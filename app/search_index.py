@@ -17,7 +17,6 @@ Translates the portal "Hybrid Query with Semantic Reranking" payload into the
     select                 -> select=[...]
 """
 
-import json
 import os
 from typing import Any
 
@@ -42,8 +41,10 @@ SEARCH_TOKEN_SCOPE = os.environ.get(
     "AZURE_SEARCH_TOKEN_SCOPE", "https://search.azure.com/.default"
 )
 
-# Fields projected back to the caller, mirroring the portal "select".
-SELECT_FIELDS = ["chunk", "title", "Prefix", "ContentType"]
+# Fields needed to build the document-centric result set. ``parent_id`` is the
+# dedup key: one source document is chunked into many rows that share a
+# parent_id, and we collapse those back down to a single document per parent.
+SELECT_FIELDS = ["title", "Prefix", "ContentType", "parent_id"]
 
 # Vector field on the index that the azureOpenAI vectorizer populates.
 VECTOR_FIELD = "text_vector"
@@ -59,6 +60,11 @@ FILTERABLE_FIELDS: dict[str, tuple[str, bool]] = {
 
 # Number of nearest neighbors to retrieve for the vector leg of the hybrid query.
 DEFAULT_K_NEAREST_NEIGHBORS = 50
+
+# Hard cap on chunks pulled back per query, purely a performance guard. We
+# collapse these to documents afterwards; the search is restrictive enough that
+# real queries return far fewer, and the semantic reranker only reranks ~50.
+DOCUMENT_RESULT_LIMIT = 100
 
 # Number of extractive answers to request (REST: answers="extractive|count-3").
 ANSWER_COUNT = 3
@@ -102,16 +108,13 @@ def run_search(
     query: str,
     keywords: list[str] | None = None,
     filters: list[Any] | None = None,
-    top: int = 50,
-    skip: int = 0,
 ) -> dict[str, Any]:
     """Run a hybrid (keyword + vector) semantic query against the index.
 
-    Parameters come from the ``/query`` endpoint. The raw SDK results are
-    serialized into a plain dict suitable for returning to the calling UI.
-
-    ``top`` and ``skip`` map to the Search SDK's page-size and offset arguments
-    (REST ``$top``/``$skip``) to page through results.
+    Parameters come from the ``/query`` endpoint. Chunk-level hits are collapsed
+    into a document-centric result set (deduped on ``parent_id``) before being
+    returned to the calling UI. At most ``DOCUMENT_RESULT_LIMIT`` chunks are
+    pulled back; the restrictive search keeps real result counts well below it.
     """
     keywords = keywords or []
     filters = filters or []
@@ -144,28 +147,11 @@ def run_search(
         query_rewrites="generative",
         filter=_build_filter(filters),
         select=SELECT_FIELDS,
-        include_total_count=True,
-        top=top,
-        skip=skip,
+        top=DOCUMENT_RESULT_LIMIT,
     )
 
-    documents: list[dict[str, Any]] = []
-    for result in results:
-        captions = [
-            {"text": caption.text, "highlights": caption.highlights}
-            for caption in (result.get("@search.captions") or [])
-        ]
-        documents.append(
-            {
-                "chunk": result.get("chunk"),
-                "title": result.get("title"),
-                "Prefix": result.get("Prefix"),
-                "ContentType": result.get("ContentType"),
-                "score": result.get("@search.score"),
-                "reranker_score": result.get("@search.reranker_score"),
-                "captions": captions,
-            }
-        )
+    # Iterate (and collapse) before reading answers so the first page is fetched.
+    documents = _collapse_to_documents(results)
 
     answers = [
         {
@@ -177,12 +163,43 @@ def run_search(
         for answer in (results.get_answers() or [])
     ]
 
-    response = {
-        "count": results.get_count(),
+    return {
+        "count": len(documents),
         "answers": answers,
         "results": documents,
     }
 
-    # print(json.dumps(response, indent=2, default=str), flush=True)
 
-    return response
+def _collapse_to_documents(results: Any) -> list[dict[str, Any]]:
+    """Collapse chunk-level hits into a deduped, document-centric result set.
+
+    The index is chunked: one source document fans out into many chunks that
+    share a ``parent_id``. Results arrive ranked, so we keep the first (highest
+    ranked) chunk per ``parent_id`` and drop the rest, yielding one object per
+    document. ``DocumentUrl`` is not yet available on the index and is stubbed
+    as ``"#"`` for now.
+    """
+    seen: set[str] = set()
+    documents: list[dict[str, Any]] = []
+    for result in results:
+        key = result.get("parent_id") or result.get("title")
+        if key in seen:
+            continue
+        seen.add(key)
+
+        highlights = [
+            caption.highlights or caption.text
+            for caption in (result.get("@search.captions") or [])
+            if (caption.highlights or caption.text)
+        ]
+
+        documents.append(
+            {
+                "DocumentName": result.get("title"),
+                "DocumentUrl": "#",
+                "Prefix": result.get("Prefix"),
+                "ContentType": result.get("ContentType"),
+                "Highlights": highlights,
+            }
+        )
+    return documents

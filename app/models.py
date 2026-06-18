@@ -16,8 +16,6 @@ class QueryRequest(BaseModel):
     query: str
     keywords: list[str] = Field(default_factory=list)
     filter: list[KeyValuePair] = Field(default_factory=list)
-    top: int = Field(default=50, ge=1, le=1000, description="Page size (max results to return).")
-    skip: int = Field(default=0, ge=0, description="Number of results to skip (offset).")
 
 
 class QueryResponse(BaseModel):
