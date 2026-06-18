@@ -1,6 +1,7 @@
 """HODS API - FastAPI application."""
 
 import json
+from typing import Any
 
 from fastapi import FastAPI, HTTPException
 
@@ -9,8 +10,8 @@ from app.models import (
     OptimizeHybridQueriesRequest,
     OptimizeHybridQueriesResponse,
     QueryRequest,
-    QueryResponse,
 )
+from app.search_index import run_search
 
 app = FastAPI(title="Hydro One HODS API", version="0.1.0")
 
@@ -21,16 +22,17 @@ def health() -> dict[str, str]:
     return {"status": "ok"}
 
 
-@app.post("/query", response_model=QueryResponse)
-def query(request: QueryRequest) -> QueryResponse:
-    """Accept a query with keywords and filters.
+@app.post("/query")
+def query(request: QueryRequest) -> dict[str, Any]:
+    """Run a hybrid semantic query against the AI Search index.
 
-    For now this echoes the request back. Business logic will be added later.
+    Forwards the query, derived keywords, and key/value filters to the Azure
+    AI Search SDK and returns the search results to the calling UI.
     """
-    return QueryResponse(
+    return run_search(
         query=request.query,
         keywords=request.keywords,
-        filter=request.filter,
+        filters=request.filter,
     )
 
 
