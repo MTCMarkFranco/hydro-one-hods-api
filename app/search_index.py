@@ -102,11 +102,16 @@ def run_search(
     query: str,
     keywords: list[str] | None = None,
     filters: list[Any] | None = None,
+    top: int = 50,
+    skip: int = 0,
 ) -> dict[str, Any]:
     """Run a hybrid (keyword + vector) semantic query against the index.
 
     Parameters come from the ``/query`` endpoint. The raw SDK results are
     serialized into a plain dict suitable for returning to the calling UI.
+
+    ``top`` and ``skip`` map to the Search SDK's page-size and offset arguments
+    (REST ``$top``/``$skip``) to page through results.
     """
     keywords = keywords or []
     filters = filters or []
@@ -140,6 +145,8 @@ def run_search(
         filter=_build_filter(filters),
         select=SELECT_FIELDS,
         include_total_count=True,
+        top=top,
+        skip=skip,
     )
 
     documents: list[dict[str, Any]] = []

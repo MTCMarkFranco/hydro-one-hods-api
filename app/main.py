@@ -33,6 +33,8 @@ def query(request: QueryRequest) -> dict[str, Any]:
         query=request.query,
         keywords=request.keywords,
         filters=request.filter,
+        top=request.top,
+        skip=request.skip,
     )
 
 
